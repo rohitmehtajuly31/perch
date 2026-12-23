@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.cache/
+.testdata/
+# made on your PC by "npm run setup"
+helper/perch-helper.exe
+src/ui/draw/
+src/readpage.js
+engine/*
+!engine/LICENSE.txt
+!engine/NOTICE.txt
+.env*
+*.log

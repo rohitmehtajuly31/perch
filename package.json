@@ -1,0 +1,69 @@
+{
+  "name": "perch",
+  "productName": "Perch",
+  "version": "1.0.0",
+  "description": "Floating Windows helper: copy pictures from any window, mark screenshots, draw, speak to type",
+  "author": "rohitmehtajuly31",
+  "main": "src/main.js",
+  "scripts": {
+    "helper": "powershell -NoProfile -ExecutionPolicy Bypass -File helper/build.ps1",
+    "start": "electron .",
+    "test": "node --test test",
+    "dist": "npm run helper && npm run board && electron-builder --win nsis",
+    "board": "node board/build.mjs",
+    "setup": "node node_modules/electron/install.js && npm run helper && npm run board && node tools/setup.mjs"
+  },
+  "build": {
+    "appId": "local.perch.app",
+    "files": [
+      "src/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "helper/perch-helper.exe",
+        "to": "perch-helper.exe"
+      },
+      {
+        "from": "engine",
+        "to": "engine"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Perch",
+      "artifactName": "Perch-Setup-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "@mozilla/readability": "^0.6.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rohitmehtajuly31/perch.git"
+  }
+}
