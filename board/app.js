@@ -90,6 +90,7 @@ const look2 = { exportBackground: true, viewBackgroundColor: '#ffffff', exportWi
 async function png() { const elements = chosen(); if (!elements.length) throw new Error('The board is empty'); return url(await exportToBlob({ elements, files: api.getFiles(), appState: look2, exportPadding: 32, mimeType: 'image/png', getDimensions: (w, hh) => { const scale = Math.min(2, 8000 / Math.max(w, hh)); return { width: w * scale, height: hh * scale, scale }; } })); }
 const fname = x => ($('#name').value.trim() || 'board') + x;
 $('#copy').onclick = run(async () => { await perch.call('copyPng', await png()); toast('Copied. Paste it anywhere with Ctrl+V'); });
+$('#brief').onclick = run(async () => { await perch.call('briefPng', await png()); });
 $('#png').onclick = run(async () => { if (await perch.call('saveFile', fname('.png'), await png())) toast('PNG saved'); });
 $('#svg').onclick = run(async () => { const elements = chosen(); if (!elements.length) throw new Error('The board is empty'); const s = await exportToSvg({ elements, files: api.getFiles(), appState: look2, exportPadding: 32 }); if (await perch.call('saveFile', fname('.svg'), new XMLSerializer().serializeToString(s))) toast('SVG saved'); });
 const put = (elements, focus) => { api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY }); api.scrollToContent(focus || elements, { fitToViewport: true, viewportZoomFactor: .8, maxZoom: 1.2, animate: false }); };

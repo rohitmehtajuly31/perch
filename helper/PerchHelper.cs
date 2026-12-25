@@ -67,7 +67,7 @@ static class PerchHelper {
     return n == 0 ? 0 : (int)(100L * ok / n);
   }
   // These run beside the rest, so a click never waits for a scan (Perch asks for one scan at a time)
-  static bool Beside(string c) { return c == "freeze" || c == "same" || c == "cut" || c == "drop" || c == "scan"; }
+  static bool Beside(string c) { return c == "freeze" || c == "same" || c == "cut" || c == "drop" || c == "scan" || c == "thumb"; }
 
   [STAThread]
   static void Main() {
@@ -99,6 +99,7 @@ static class PerchHelper {
       case "freeze": { Frame f = Freeze(new Rectangle(I(a[3]), I(a[4]), I(a[5]), I(a[6]))); lock (Kept) Kept[I(a[2])] = f; return ""; }
       case "same": return ",\"same\":" + Same(Kept1(I(a[2])), Kept1(I(a[3])), new Rectangle(I(a[4]), I(a[5]), I(a[6]), I(a[7])));
       case "cut": Cut(Kept1(I(a[2])), new Rectangle(I(a[3]), I(a[4]), I(a[5]), I(a[6])), a[7]); return "";
+      case "thumb": Thumb(a[2], a[3], I(a[4])); return "";
       case "drop": lock (Kept) Kept.Remove(I(a[2])); return "";
       case "shot": Shot(new Rectangle(I(a[2]), I(a[3]), I(a[4]), I(a[5])), a[6]); return "";
       case "grab": GrabMode(a[2] == "1", (uint)I(a[3])); return "";
@@ -119,6 +120,10 @@ static class PerchHelper {
     Hooker = new Thread(delegate() {
       Keep = OnKey;
       IntPtr h = SetWindowsHookEx(13, Keep, GetModuleHandle(null), 0);
+      // Windows quietly drops a key hook when the PC was busy for a moment, so it is renewed now and then
+      WinForms.Timer again = new WinForms.Timer(); again.Interval = 15000;
+      again.Tick += delegate { if (CapsDown) return; IntPtr fresh = SetWindowsHookEx(13, Keep, GetModuleHandle(null), 0); if (fresh != IntPtr.Zero) { if (h != IntPtr.Zero) UnhookWindowsHookEx(h); h = fresh; } };
+      again.Start();
       WinForms.Application.Run();
       UnhookWindowsHookEx(h);
     });
@@ -242,6 +247,17 @@ static class PerchHelper {
     Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb);
     using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size, CopyPixelOperation.SourceCopy);
     return b;
+  }
+  // A small version of a picture for the Clipboard panel
+  static void Thumb(string from, string to, int high) {
+    using (FileStream s = File.OpenRead(from)) using (Image im = Image.FromStream(s, false, false)) {
+      double k = Math.Min(1, (double)high / im.Height); int w = Math.Max(1, (int)Math.Round(im.Width * k)), h = Math.Max(1, (int)Math.Round(im.Height * k));
+      using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+        using (Graphics g = Graphics.FromImage(b)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; g.DrawImage(im, new Rectangle(0, 0, w, h)); }
+        b.Save(to + ".tmp", ImageFormat.Png);
+      }
+    }
+    if (File.Exists(to)) File.Delete(to); File.Move(to + ".tmp", to);
   }
   static void Shot(Rectangle r, string path) {
     if (r.Width < 1 || r.Height < 1) throw new Exception("empty area");

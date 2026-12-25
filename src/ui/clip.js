@@ -7,6 +7,7 @@ function mark() {
   const n = S.items.length, k = sel.size;
   $('#n').textContent = n || ''; $('#save').textContent = k ? `Save ${k}` : 'Save all'; $('#ct').textContent = k ? `Clear ${k}` : 'Clear all'; $('#copy').textContent = k ? `Copy ${k}` : 'Copy all'; $('#all').textContent = n && k === n ? 'Select none' : 'Select all';
   for (const b of ['#save', '#clear', '#all', '#copy']) $(b).disabled = !n;
+  const np = S.items.filter(i => !i.kind && (!k || sel.has(i.id))).length; $('#brief').disabled = !np; $('#brief').textContent = k && np ? `Brief ${np}` : 'Brief';
   $('#undo').hidden = !S.canUndo; clearTimeout(timer); $('#msg').textContent = tip();
 }
 const open = new Set(), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
@@ -20,26 +21,27 @@ function card(it, i) {
   c.ondragstart = e => { const l = sel.has(it.id) ? S.items.filter(x => x.kind && sel.has(x.id)) : [it]; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', l.map(x => x.text).join('\n\n')); };
   return c;
 }
-function busy(w) { const c = el('div', 'tx work'), row = el('div'), x = el('button', '', 'Stop'); x.onclick = () => perch.call('stopWork'); row.append(el('small', '', w.note + '\u2026'), x); c.append(el('b', '', w.title), row); return c; }
+
 function draw(s) {
-  const more = s.items.length > S.items.length, last1 = s.items[s.items.length - 1]; if (more && S.work && last1.kind) open.add(last1.id); // new key points show in full at once
+  const more = s.items.length > S.items.length, last1 = s.items[s.items.length - 1]; 
   S = s; sel = new Set(ids());
   const box = document.createElement('div'); box.id = 'box'; let no;
   if (!S.items.length) { no = document.createElement('div'); no.id = 'no'; const b = document.createElement('b'); b.textContent = 'Hold Alt and click a picture'; no.append(b, 'It appears here, ready to drag anywhere. If no frame appears over a picture, hold Alt and drag a box around it.'); }
   $('#g').replaceChildren(...S.items.map((it, i) => {
     if (it.kind) return card(it, i);
-    const b = document.createElement('button'), im = new Image(); im.src = it.src; im.alt = `Picture ${i + 1}`; b.className = 'it'; b.dataset.id = it.id; b.draggable = true; b.append(im);
+    const b = document.createElement('button'), im = new Image(); if (it.src) im.src = it.src; im.alt = `Picture ${i + 1}`; b.className = 'it'; b.dataset.id = it.id; b.draggable = true; b.append(im);
     b.onclick = e => { if (e.shiftKey && last >= 0) for (let k = Math.min(last, i); k <= Math.max(last, i); k++) S.items[k] && sel.add(S.items[k].id); else sel.has(it.id) ? sel.delete(it.id) : sel.add(it.id); last = i; mark(); };
     b.ondragstart = e => { e.preventDefault(); perch.drag(sel.has(it.id) ? ids() : [it.id]); };
     return b;
-  }), ...(S.work ? [busy(S.work)] : no ? [no] : []), box);
-  mark(); if (more || S.work) $('#g').scrollTop = 1e6;
+  }), ...(no ? [no] : []), box);
+  mark(); if (more) $('#g').scrollTop = 1e6;
   const top = more && open.has(last1.id) && document.querySelector(`.tx[data-id="${last1.id}"]`); if (top) $('#g').scrollTop = top.offsetTop - 12;
 }
 const run = f => async () => { try { await f(); } catch (e) { say(e.message); } };
 $('#save').onclick = run(async () => { const n = await perch.call('clipSave', ids()); say(`${n} saved to your PC.`); const b = document.createElement('button'); b.textContent = 'Open folder'; b.style.marginLeft = '8px'; b.onclick = () => perch.call('openImages'); $('#msg').append(b); clearTimeout(timer); timer = setTimeout(() => $('#msg').textContent = tip(), 9000); });
 $('#clear').onclick = run(() => perch.call('clipClear', ids())); $('#undo').onclick = run(() => perch.call('clipUndo'));
 $('#copy').onclick = run(async () => { const n = await perch.call('clipCopy', ids()); say(`${n} ready. Paste with Ctrl+V.`); });
+$('#brief').onclick = run(() => perch.call('clipBrief', ids()));
 $('#all').onclick = () => { sel = sel.size === S.items.length ? new Set() : new Set(S.items.map(i => i.id)); mark(); };
 $('#hide').onclick = run(() => perch.call('hideClip'));
 // Drag across the empty space to select a group

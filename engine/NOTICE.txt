@@ -3,6 +3,5 @@ Whisper models by OpenAI, MIT. Silero VAD, MIT. Engine: whisper.cpp, MIT (LICENS
 
 brain/ : llama.cpp b13368 (https://github.com/ggml-org/llama.cpp), MIT licence, with the LLVM OpenMP runtime.
 brain/model.gguf : Qwen3.5 2B by the Qwen team (Alibaba Cloud), Apache 2.0, packed by Unsloth (https://huggingface.co/unsloth/Qwen3.5-2B-GGUF).
-Page reading: Mozilla Readability, Apache 2.0.
 Whiteboard: Excalidraw, MIT (https://github.com/excalidraw/excalidraw), with React, MIT. Its fonts keep their own licences, mostly SIL OFL 1.1.
 App shell: Electron, MIT. Online AI: Anthropic SDK for TypeScript, MIT.

@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="base.css"><title>Perch brief</title><style>
+body{display:grid;grid-template-columns:1fr 368px;height:100vh;overflow:hidden}[hidden]{display:none!important}
+#left{background:var(--mist);overflow:auto;padding:22px;position:relative}
+figure{margin:0 auto 26px;width:fit-content;max-width:100%}figcaption{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:13px;margin-bottom:6px}figcaption b{flex:1;font-weight:600;color:var(--ink)}figcaption button{padding:4px 11px;font-size:12.5px}
+.pic{position:relative;cursor:crosshair;line-height:0;box-shadow:0 0 0 1px var(--line)}.pic img{max-width:100%;display:block;pointer-events:none}
+/* The tip touches the spot and the number stands above it (below it at the top edge), so the spot itself stays visible */
+.pin{position:absolute;width:28px;height:28px;margin:-34px 0 0 -14px;padding:0;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid #fff;background:#d92d20;color:#fff;font-weight:700;font-size:14px;line-height:1;display:grid;place-items:center;cursor:grab;box-shadow:0 1px 4px rgba(0,0,0,.45);touch-action:none}.pin span{transform:rotate(45deg)}.pin.down{margin-top:6px;transform:rotate(135deg)}.pin.down span{transform:rotate(-135deg)}.pin:hover{background:#b9241a}.mk.on .pin{outline:3px solid var(--accent);outline-offset:1px}
+.pin.dia{margin:-14px 0 0 -14px;border-radius:5px}
+.box{position:absolute;border:3px solid #d92d20;border-radius:8px;box-shadow:0 0 0 1.5px #fff,inset 0 0 0 1.5px #fff;pointer-events:none}
+.line{position:absolute;height:14px;transform-origin:0 50%;pointer-events:none;border:solid #d92d20;border-width:0 3px;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}.line::before{content:"";position:absolute;left:0;right:0;top:5.5px;height:3px;background:#d92d20}
+.grip{display:none;position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;touch-action:none}.grip::before{content:"";position:absolute;inset:4px;border-radius:50%;background:#fff;border:2px solid var(--accent)}.mk.on .grip{display:block}
+.opts{visibility:hidden;position:absolute;z-index:3;display:flex;align-items:center;gap:2px;padding:3px;background:rgba(252,252,253,.98);border:1px solid rgba(0,0,0,.16);border-radius:12px;box-shadow:0 3px 10px rgba(0,0,0,.2);line-height:1.4;cursor:default;white-space:nowrap}.mk.on .opts{visibility:visible}#left.quiet .opts{visibility:hidden}.mk.on .pin,.mk.on .grip{z-index:2}
+.opts button{display:flex;align-items:center;gap:5px;padding:4px 9px;font-size:12.5px;background:transparent;border-radius:9px}.opts button:hover{background:var(--fill)}.opts button.on{background:var(--accent);color:#fff}.opts svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.opts small{color:var(--soft);font-size:12px;padding:0 8px 0 6px}.opts small:empty{display:none}
+#no{max-width:380px;margin:18vh auto 0;text-align:center;color:var(--soft)}#shot{margin-top:16px;padding:8px 18px}#no b{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
+#right{display:flex;flex-direction:column;border-left:1px solid var(--line);min-height:0}header{display:flex;align-items:center;gap:6px;padding:14px 16px 8px}header h1{font-size:18px;flex:1}header button{padding:4px 10px;font-size:13px}
+#mid{flex:1;overflow:auto;padding:4px 16px 12px}label{display:block;font-weight:600;margin-bottom:5px}textarea{width:100%;resize:none;display:block;line-height:1.4}#goal{min-height:66px}
+#quick{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 18px}#quick button{padding:3px 10px;font-size:12.5px;border-radius:14px}
+#notes h2{font-size:13px;color:var(--soft);font-weight:600;margin:14px 0 6px}.note{display:grid;grid-template-columns:26px 1fr 28px;gap:8px;align-items:start;margin-bottom:8px}.note i{width:24px;height:24px;margin-top:6px;border-radius:50%;background:#d92d20;color:#fff;font:700 12px/24px "Segoe UI",sans-serif;text-align:center}.note.on textarea{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+button.x{color:var(--soft);padding:0;height:28px;margin-top:4px}.x svg{width:11px;height:11px;stroke:currentColor;stroke-width:2;stroke-linecap:round}.soft{color:var(--soft);font-size:13px;margin:0}
+footer{padding:12px 16px 14px;border-top:1px solid var(--line)}footer div{display:flex;gap:8px}#copy{flex:1;padding:9px 12px;font-weight:600}#msg{min-height:20px;margin:8px 0 0;font-size:13px;color:var(--soft)}
+</style></head><body>
+<div id="left"><div id="no"><b>Add a picture to start</b>Take a screenshot and press Brief on it, choose pictures in the Clipboard, or paste one here with Ctrl+V.<br><button id="shot" class="main">Take a screenshot</button></div></div>
+<div id="right"><header><h1>Brief</h1><button id="undo" disabled>Undo</button><button id="new">Start again</button></header>
+<div id="mid"><label for="goal">What do you want?</label><textarea id="goal" placeholder="For example: make my page look like picture 2"></textarea><div id="quick"></div>
+<div id="notes"></div></div>
+<footer><div><button id="copy" class="main">Copy brief</button><button id="text">Copy text only</button></div><p id="msg" role="status"></p></footer></div>
+<script src="brieftext.js"></script><script src="brief.js"></script></body></html>

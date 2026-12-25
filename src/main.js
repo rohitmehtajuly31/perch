@@ -2,8 +2,9 @@
 const { app, BrowserWindow, ipcMain, screen, globalShortcut, clipboard, ClipboardItem, nativeImage, dialog, shell, safeStorage, Notification, Tray, Menu, powerMonitor, session: electronSession } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const voice = require('./voice'), Helper = require('./helper'), report = require('./report'), ai = require('./ai'), local = require('./local');
-const brain = require('./brain'), reader = require('./reader'), { shape, pageText, fitText, commentLines, realOnes } = require('./textshape');
+const brain = require('./brain'), { shape } = require('./textshape'), files = require('./files');
 if (require('electron').app.isPackaged) { local.setDir(path.join(process.resourcesPath, 'engine')); brain.setDir(path.join(process.resourcesPath, 'engine', 'brain')); }
+files.setDirs(path.join(require('electron').app.getPath('userData'), 'engine'), require('electron').app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'engine'));
 const { readJson, writeJson, day } = report;
 
 const TEST = !app.isPackaged && process.env.PERCH_TEST; // development only: runs a test script inside the app
@@ -32,6 +33,8 @@ function page(file, opts, hash) {
   w.setMenu(null);
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', e => e.preventDefault());
+  // If Windows ends a page (little memory, a graphics fault), open it again instead of leaving a dead window
+  let died = 0; w.webContents.on('render-process-gone', (_e, d) => { if (d.reason === 'clean-exit' || quitting || Date.now() - died < 10e3) return; died = Date.now(); setTimeout(() => { if (!w.isDestroyed()) w.webContents.reload(); }, 300); });
   w.loadFile(path.join(__dirname, 'ui', file), hash ? { hash } : undefined);
   return w;
 }
@@ -41,7 +44,7 @@ const onTop = w => { w.setAlwaysOnTop(true, 'screen-saver'); w.setContentProtect
 
 /* ---------- the small pill on the screen edge, its buttons and the More menu ---------- */
 const PW = 32, SEEN = 32, PH = 40, // the white pi at the edge of the screen; Windows makes no window narrower than 32
-   BW = 170, BH = 204, MW = 206, MH = 250;
+   BW = 170, BH = 204, MW = 206, MH = 221;
 // The pill always sits against the left or right edge of a screen
 function dock(p) {
   const a = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea, right = p.x + PW / 2 >= a.x + a.width / 2;
@@ -73,13 +76,18 @@ let bar, hiddenAt = 0, drag = null;
 const mode = () => ({ copy: !!overlays.length, talk });
 const sendMode = () => { for (const w of [bubble, bar]) if (w && !w.isDestroyed()) w.webContents.send('mode', mode()); };
 function hideAll() { bar.hide(); menu.hide(); }
-let hoverAt = 0;
+// The buttons open by themselves when the mouse arrives. The first click after that means "open", however late it comes, so it never closes them.
+let byHover = false;
 function toggleBar() {
-  if (bar.isVisible() && Date.now() - hoverAt < 900) return; // it opened a moment ago because the mouse arrived; the click means open, not close
+  if (bar.isVisible() && byHover) { byHover = false; return; }
   if (bar.isVisible() || menu.isVisible()) return hideAll();
   if (Date.now() - hiddenAt < 250) return; // this click is what just closed the menu
-  const { right, ...r } = beside(BW, BH); bar.setBounds(r); bar.webContents.send('open', { right, ...mode() }); bar.showInactive();
+  const { right, ...r } = beside(BW, BH); bar.setBounds(r); byHover = false; bar.webContents.send('open', { right, ...mode() }); bar.showInactive();
 }
+// They stay open while the mouse is on them or on the pi
+const near = w => { const c = screen.getCursorScreenPoint(), b = w.getBounds(); return w.isVisible() && c.x >= b.x - 2 && c.x <= b.x + b.width + 2 && c.y >= b.y && c.y <= b.y + b.height; };
+let barT = null;
+function hideBar() { clearTimeout(barT); if (!bar.isVisible()) return; if (near(bubble) || near(bar)) { barT = setTimeout(hideBar, 500); return; } bar.hide(); }
 function openMenu() {
   bar.hide(); if (menu.isVisible()) return menu.hide();
   const { right, ...r } = beside(MW, MH); menu.setBounds(r); menu.webContents.send('open'); menu.show(); menu.focus();
@@ -111,7 +119,7 @@ async function startSnip() {
   } finally { snipping = false; }
 }
 let snipping = false, reopen = false; // the Clipboard comes back after the screenshot if it was open
-function endSnip() { const l = snips; snips = []; if (l.length) globalShortcut.unregister('Escape'); for (const s of l) if (!s.w.isDestroyed()) s.w.destroy(); if (l.length && reopen) { reopen = false; showClip(); } }
+function endSnip() { const l = snips; snips = []; if (l.length && briefBack) { briefBack = false; openBrief(); } if (l.length) globalShortcut.unregister('Escape'); for (const s of l) if (!s.w.isDestroyed()) s.w.destroy(); if (l.length && reopen) { reopen = false; showClip(); } }
 // Closes the screenshot a moment after it was kept. The timer is here because Windows may slow down timers inside a page.
 const endSoon = ms => { const mine = snips; setTimeout(() => { if (snips === mine) endSnip(); }, ms); };
 const snipOf = e => { const s = snips.find(s => !s.w.isDestroyed() && s.w.webContents === e.sender); if (!s) throw new Error('The screenshot was closed.'); return s; };
@@ -148,7 +156,8 @@ function endCopy() {
 }
 // A frozen copy of the screen. Perch's own windows are never in it.
 const freeze = async o => { const id = ++lookN; await helper.call('freeze', id, ...box(o)); return id; };
-const drop = id => { if (id) setTimeout(() => helper.call('drop', id).catch(() => { }), 10e3); }; // a click may still need it for a moment
+const dropNow = id => helper.call('drop', id).catch(() => { });
+const drop = id => { if (id) setTimeout(dropNow, 10e3, id); }; // a click may still need it for a moment
 const same = async (a, b, r) => { try { return a && b ? (await helper.call('same', a, b, ...r)).same : 0; } catch { return 0; } };
 const detect = (o, id) => { const go = scans.then(() => helper.call('scan', ...box(o), process.pid, id)).then(r => r.rects); scans = go.catch(() => { }); return go; };
 function show(o, rects) {
@@ -171,13 +180,13 @@ function follow() { const c = screen.getCursorScreenPoint(); for (const o of ove
 function keepFresh() {
   clearTimeout(freshT); if (!altDown) return;
   freshT = setTimeout(async () => {
-    const o = under(); try { if (o && o.look) { const id = await freeze(o); if (await same(o.look, id, box(o)) < 100) await look(o, id); else drop(id); } } catch { }
+    const o = under(); try { if (o && o.look) { const id = await freeze(o); if (await same(o.look, id, box(o)) < 100) await look(o, id); else dropNow(id); } } catch { }
     keepFresh();
   }, 500);
 }
 async function altPressed() {
   // Frames from last time are shown at once only if the screen still looks the same
-  for (const o of overlays) if (o.look) freeze(o).then(async id => { if (await same(o.look, id, box(o)) < 99 && altDown && o.look < id) show(o, []); drop(id); }).catch(() => { });
+  for (const o of overlays) if (o.look) freeze(o).then(async id => { if (await same(o.look, id, box(o)) < 99 && altDown && o.look < id) show(o, []); dropNow(id); }).catch(() => { });
   await lookAll(); keepFresh();
 }
 // The smallest picture under the pointer, so a photo inside a banner can still be picked
@@ -219,7 +228,7 @@ async function onMouse(what, x, y) {
           }
         }
         if (!r) return null;
-        const f = newPicture(); await helper.call('cut', id, ...r.map(Math.round), f); addItem(f); return f;
+        const f = newPicture(); await helper.call('cut', id, ...r.map(Math.round), f); await addItem(f); return f;
       } finally { drop(id); }
     });
     clicks = turn.catch(() => { });
@@ -239,9 +248,19 @@ const toClipboard = f => pngToClipboard(fs.readFileSync(f));
 let clip, items = [], cleared = [], clearT = null;
 const CW = 336, CH = 460;
 const clipFolder = () => { const d = F('clip'); fs.mkdirSync(d, { recursive: true }); return d; };
-const makeItem = f => f.endsWith('.json') ? { id: path.basename(f), f, ...readJson(f, { text: '' }) } : pictureItem(f);
-const pictureItem = f => { const im = nativeImage.createFromPath(f); return im.isEmpty() ? null : { id: path.basename(f), f, src: im.resize({ height: Math.min(180, im.getSize().height) }).toDataURL() }; };
-const clipState = () => ({ on: !!overlays.length, canUndo: cleared.length, items: items.map(({ id, src, kind, title, text, note }) => ({ id, src, kind, title, text, note })), work: work && { title: work.title, note: work.note } });
+const makeItem = f => ({ id: path.basename(f), f, ...(f.endsWith('.json') ? readJson(f, { text: '' }) : { src: '' }) });
+// The panel shows small versions, made once by the helper and kept, so many or large pictures never hold Perch up
+const thumbFile = f => { const d = F('thumbs'); fs.mkdirSync(d, { recursive: true }); return path.join(d, path.basename(f)); };
+async function thumb(i) {
+  const t = thumbFile(i.f), read = async () => 'data:image/png;base64,' + (await fs.promises.readFile(t)).toString('base64');
+  try { i.src = await read(); } catch { try { await helper.call('thumb', i.f, t, 180); i.src = await read(); } catch (e) { console.error('small picture', e.message); } }
+  return i;
+}
+async function loadThumbs() {
+  let n = 0; for (const i of items.filter(i => !i.kind).reverse()) { if (!i.src) await thumb(i); if (++n % 30 === 0) sendClip(); }
+  sendClip();
+}
+const clipState = () => ({ on: !!overlays.length, canUndo: cleared.length, items: items.map(({ id, src, kind, title, text, note }) => ({ id, src, kind, title, text, note })) });
 const sendClip = () => { if (clip && !clip.isDestroyed()) clip.webContents.send('clip', clipState()); };
 const clipSay = t => { if (clip && !clip.isDestroyed()) clip.webContents.send('say', t); };
 // A text card becomes a .txt file when it is saved or copied together with pictures
@@ -253,7 +272,8 @@ function makeClip() {
   for (const w of [clip, bar]) { w.on('show', () => watch(true)); w.on('hide', () => { if (!clip.isVisible() && !bar.isVisible()) watch(false); }); }
   clip.on('hide', endCopy);
   clip.on('close', e => { if (!quitting) { e.preventDefault(); clip.hide(); } });
-  items = fs.readdirSync(clipFolder()).filter(f => /\.(png|json)$/.test(f)).sort().map(f => makeItem(path.join(clipFolder(), f))).filter(Boolean);
+  try { const have = new Set(fs.readdirSync(clipFolder())); for (const t of fs.readdirSync(F('thumbs'))) if (!have.has(t)) fs.unlinkSync(F(path.join('thumbs', t))); } catch { } // left over from cleared pictures
+  items = fs.readdirSync(clipFolder()).filter(f => /\.(png|json)$/.test(f)).sort().map(f => makeItem(path.join(clipFolder(), f))); loadThumbs();
 }
 // Click anywhere else and the panel goes away, back to the small button
 const watch = on => helper.call('watch', on ? 1 : 0).catch(e => console.error('watch', e.message));
@@ -267,16 +287,17 @@ function showClip() {
   const { right, ...r } = beside(CW, CH); clip.setBounds(r);
   clip.showInactive(); startCopy();
 }
-function addItem(f) { const i = makeItem(f); if (!i) throw new Error('the picture was empty'); items.push(i); sendClip(); }
+async function addItem(f) { items.push(await thumb(makeItem(f))); sendClip(); }
 // Text lives in the same panel as a small card: from a screenshot, a web page or a tidied talk
 function addText(title, text, note = '') {
   const f = newPicture('text').replace(/\.png$/, '.json'); writeJson(f, { kind: 'text', title: String(title).slice(0, 140), text, note });
   items.push(makeItem(f)); sendClip(); return items[items.length - 1];
 }
-function dropCleared() { clearTimeout(clearT); for (const i of cleared) { for (const f of i.kind ? [i.f, i.f.replace(/json$/, 'txt')] : [i.f]) try { fs.unlinkSync(f); } catch { } } cleared = []; }
+function dropCleared() { clearTimeout(clearT); for (const i of cleared) { for (const f of i.kind ? [i.f, i.f.replace(/json$/, 'txt')] : [i.f, thumbFile(i.f)]) try { fs.unlinkSync(f); } catch { } } cleared = []; }
 
 /* ---------- voice typing ---------- */
 let talk = 'idle', lastWords = '', lastAudio = null;
+let liveNow = false, liveRun = 0, liveQ = Promise.resolve(), liveTyped = 0, liveText = '', liveParts = [], liveAt = null; // live typing: each sentence is written into the box as soon as the person pauses
 
 // A key saved just for voice comes first; otherwise the Gemini or OpenAI key from the AI section is used
 const voiceKeyNow = () => { const own = getKey('voice.bin'); if (own) return { provider: settings.voiceProvider, key: own }; for (const p of ['gemini', 'openai']) { const key = getKey(KEYS[p]); if (key) return { provider: p, key }; } return null; };
@@ -292,11 +313,11 @@ function micShow(state, text) {
   const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, [VW, VH] = state === 'listening' || state === 'writing' ? [126, 36] : [292, 48];
   sendMode();
   mic.setBounds({ x: Math.round(a.x + (a.width - VW) / 2), y: a.y + a.height - VH - 12, width: VW, height: VH });
-  mic.webContents.send('state', { state, text }); mic.showInactive();
+  mic.webContents.send('state', { state, text, live: liveNow }); mic.showInactive();
 }
 function voiceKey() {
   if (!isLocal(settings.voiceEngine) && !voiceKeyNow()) return openDesk('settings');
-  if (talk === 'idle') { talk = 'listening'; tidyTalk = false; local.prepare(settings.voiceEngine); globalShortcut.register('Escape', cancelTalk); micShow('listening'); }
+  if (talk === 'idle') { talk = 'listening'; tidyTalk = false; lastAudio = null; liveRun++; liveNow = isLocal(settings.voiceEngine); liveTyped = 0; liveText = ''; liveParts = []; liveQ = Promise.resolve(); if (liveNow) helper.call('fg').then(a => { liveAt = a; }).catch(() => { }); local.prepare(settings.voiceEngine); globalShortcut.register('Escape', cancelTalk); micShow('listening'); }
   else if (talk === 'listening') { talk = 'writing'; globalShortcut.unregister('Escape'); micShow('writing'); }
 }
 // Hold Caps Lock while speaking and let go to finish. A quick tap keeps listening until the next tap.
@@ -305,14 +326,47 @@ function capsKey(down) {
   if (down) { heldAt = talk === 'idle' ? Date.now() : 0; voiceKey(); }
   else if (heldAt) { const held = Date.now() - heldAt; heldAt = 0; if (held > 450 && talk === 'listening') voiceKey(); }
 }
-function cancelTalk() { local.drop(); globalShortcut.unregister('Escape'); talk = 'idle'; mic.webContents.send('state', { state: 'cancel' }); mic.hide(); sendMode(); }
-function talkFailed(text) { local.drop(); talk = 'idle'; globalShortcut.unregister('Escape'); micShow(lastAudio ? 'retry' : 'error', text); }
+function cancelTalk() { liveRun++; local.drop(); globalShortcut.unregister('Escape'); talk = 'idle'; mic.webContents.send('state', { state: 'cancel' }); mic.hide(); sendMode(); }
+function talkFailed(text) { liveRun++; local.drop(); talk = 'idle'; globalShortcut.unregister('Escape'); micShow(lastAudio ? 'retry' : 'error', text); }
 // The online service is used only if chosen in Settings. If it fails, the free engine on this PC writes the words instead.
 async function toText(words, { audio, mime, wav }) {
   const here = engine => local.transcribe({ engine, language: settings.voiceLang, words, wav });
   if (isLocal(settings.voiceEngine)) return here(settings.voiceEngine);
   try { const t = await voice.transcribe({ ...voiceKeyNow(), words, audio, mime }); if (!t) throw new Error('It answered without any words.'); voiceNote = ''; return t; }
   catch (e) { voiceNote = e.message; console.error('voice service:', e.message); return here('parakeet'); }
+}
+const b64 = t => Buffer.from(t, 'utf8').toString('base64');
+// One sentence arrives. Sentences are read in order, and each is typed at once (or kept for tidying if that was chosen).
+function livePart(wav, last) {
+  const mine = liveRun, buf = wav && Buffer.from(wav);
+  liveQ = liveQ.then(async () => {
+    if (mine !== liveRun) return;
+    if (buf) {
+      try {
+        const words = [...settings.voiceWords.split(','), ...settings.projects.map(p => p.name)];
+        const t = await local.transcribe({ engine: settings.voiceEngine, language: settings.voiceLang, words, wav: buf, keep: !last });
+        if (t && mine === liveRun) {
+          if (tidyTalk) liveParts.push(t);
+          else { const r = await helper.call('type', b64((liveTyped ? ' ' : '') + t)); if (!r.done) return talkFailed('You changed windows. The full text is in the Perch menu.'); liveTyped++; liveText += (liveText ? ' ' : '') + t; lastWords = liveText; mic.webContents.send('typed'); }
+        }
+      } catch (e) { console.error('live part', e.message); }
+    }
+    if (last && mine === liveRun) liveFinish().catch(e => talkFailed(e.message));
+  });
+}
+async function liveFinish() {
+  local.drop();
+  if (tidyTalk && liveParts.length) {
+    const raw = liveParts.join(' '); let t = lastWords = raw;
+    try { t = lastWords = await tidyWords(raw); } catch (e) { console.error('tidy', e.message); }
+    const here = await helper.call('fg');
+    mic.hide(); talk = 'idle'; sendMode();
+    if (liveAt && here.h !== liveAt.h) { addText('Tidied speech', t, t === raw ? 'As spoken' : ''); return showClip(); }
+    const r = await helper.call('type', b64(t)); if (!r.done) talkFailed('You changed windows. The full text is in the Perch menu.');
+    return;
+  }
+  if (!liveTyped) return talkFailed('No words were heard. Try again.');
+  mic.hide(); talk = 'idle'; sendMode();
 }
 async function writeWords() {
   talk = 'writing'; micShow('writing');
@@ -332,8 +386,8 @@ async function writeWords() {
   } catch (e) { talkFailed(e.message); }
 }
 
-/* ---------- key points and tidy speech ---------- */
-let tidyTalk = false, work = null;
+/* ---------- tidy speech ---------- */
+let tidyTalk = false;
 // The free AI on this PC, or the person's own key if they chose that in Settings
 async function think(job, content, signal, max, says) {
   if (settings.brain !== 'key') return (await brain.ask({ ...job, content, signal, max, says })).data;
@@ -344,33 +398,30 @@ async function tidyWords(t) {
   if (n(t) > 8 && (n(r) < n(t) * .3 || n(r) > n(t) * 1.15 + 1)) throw new Error('the answer did not match what was said'); // it answered or dropped things: keep the spoken words
   return r || t;
 }
-function stopWork() { if (work) { work.stop.abort(); work = null; sendClip(); } }
-const step = (w, note) => { if (work === w) { w.note = note; sendClip(); } };
-async function keyPoints(link) {
-  if (work) return showClip();
-  const w = work = { title: 'Key points', note: 'Reading the page', stop: new AbortController() };
-  try {
-    const at = await helper.call('fg'); let p, u = '';
-    if (link) { u = ((await clipboard.readText()) || '').trim(); if (!/^https?:\/\/\S+$/i.test(u)) throw new Error('Copy the link of the page first, then try again.'); }
-    showClip(); if (settings.brain !== 'key') brain.start().catch(() => { });
-    if (link) p = await reader.read(u);
-    else { p = await helper.call('page', at.h); if ((p.text || '').trim().length < 200) throw new Error('No page found. Click on the page in your browser, then press Key points again.'); }
-    if (work !== w) return;
-    const all = pageText(p.text), name = (p.title || 'Web page').replace(/\s+/g, ' ').trim(); if (all.length < 150) throw new Error('This page has too little text to sum up.');
-    const { text, cut } = fitText(all, settings.brain === 'key' ? 120000 : 9000); w.title = name; step(w, 'Writing the key points');
-    const r = await think(ai.POINTS, `Title: ${name}\n\nPage text:\n${text}`, w.stop.signal, 900, commentLines(text).length); if (work !== w) return;
-    const list = l => l.map(s => s.trim().replace(/^[-•*]\s*/, '')).filter(Boolean), pts = list(r.points), said = realOnes(list(r.comments), text); if (!pts.length) throw new Error('No key points came back. Try again.');
-    work = null; const src = /^https?:/.test(p.url || '') ? p.url : '';
-    addText(name, `${name}\n${r.gist.trim()}\n\n${pts.map(s => '- ' + s).join('\n')}${said.length ? '\n\nFrom the comments:\n' + said.map(s => '- ' + s).join('\n') : ''}${src ? '\n\nSource: ' + src : ''}`, cut ? 'Long page: made from its main parts' : 'Key points'); showClip();
-  } catch (e) { if (work !== w) return; work = null; sendClip(); showClip(); clipSay(e.message); }
-}
-
 /* ---------- windows ---------- */
 function openBoard() {
   hideAll();
   if (board && !board.isDestroyed()) { board.show(); return board.focus(); }
   board = page('board.html', { width: 1320, height: 840, minWidth: 900, minHeight: 600, title: 'Perch whiteboard' });
   board.once('ready-to-show', () => board.show());
+}
+/* ---------- the brief: pictures with numbered pins and notes ---------- */
+// Closing it only hides it, so a half-written brief is still there when it is opened again
+let briefWin, briefNew = [], briefLast = {}, briefBack = false;
+function openBrief(ids) {
+  hideAll(); briefNew.push(...items.filter(i => !i.kind && (ids || []).includes(i.id)).map(i => i.f));
+  if (briefWin && !briefWin.isDestroyed()) { briefWin.webContents.send('add'); briefWin.show(); return briefWin.focus(); }
+  briefWin = page('brief.html', { width: 1180, height: 780, minWidth: 820, minHeight: 520, title: 'Perch brief' });
+  briefWin.on('close', e => { if (!quitting) { e.preventDefault(); briefWin.hide(); } });
+  briefWin.once('ready-to-show', () => briefWin.show());
+}
+let briefQ = Promise.resolve();
+async function copyBrief(pngs, text, which) {
+  if (!Array.isArray(pngs) || !pngs.length) throw new Error('Add a picture first.');
+  const out = pngs.map(p => { const f = newPicture('brief'); fs.writeFileSync(f, Buffer.from(p)); return f; });
+  if (out.length === 1) await toClipboard(out[0]); else await helper.call('files', ...out);
+  const before = which === 'all' ? Object.values(briefLast).flat() : briefLast[which] || [], old = items.filter(i => before.includes(i.id)); if (which === 'all') briefLast = {}; items = items.filter(i => !old.includes(i)); for (const i of old) for (const f of i.kind ? [i.f] : [i.f, thumbFile(i.f)]) try { fs.unlinkSync(f); } catch { }
+  for (const f of out) await addItem(f); const mine = briefLast[which] = out.map(f => path.basename(f)); if (text) mine.push(addText('Brief', text, 'Text of your brief').id);
 }
 function openDesk(tab) {
   menu.hide();
@@ -395,15 +446,16 @@ async function sample() {
 }
 function trimTracking() { try { const dir = F('tracking'), n = fs.readdirSync(dir).filter(f => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort(); for (const f of n.slice(0, -60)) fs.unlinkSync(path.join(dir, f)); } catch { } }
 
+let busyDate = '';
 function makeReport(date) {
-  if (busyReport) return busyReport;
-  flushTrack(); const who = aiNow();
+  if (busyReport) return busyDate === date ? busyReport : busyReport.catch(() => { }).then(() => makeReport(date));
+  flushTrack(); const who = aiNow(); busyDate = date;
   busyReport = report.build({ dir: DATA, date, projects: settings.projects, outDir: outFolder('reports'), ai: who.key ? text => ai.writeReport(who, text) : null })
     .finally(() => { busyReport = null; });
   return busyReport;
 }
 const listReports = () => { try { return fs.readdirSync(F('reports')).filter(f => /^\d{4}-\d\d-\d\d\.json$/.test(f)).map(f => f.slice(0, 10)).sort().reverse(); } catch { return []; } };
-let ticking = false;
+let ticking = false, screensT = null;
 async function tick() {
   if (ticking || !settings.projects.length) return; ticking = true;
   try {
@@ -415,9 +467,12 @@ async function tick() {
     if (settings.lastReportDay !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) await finish(today);
   } catch (e) { console.error('report', e); } finally { ticking = false; }
 }
+const failed = {};
 async function finish(date) {
-  settings.lastReportDay = date; saveSettings();
-  const r = await makeReport(date);
+  const mark = () => { settings.lastReportDay = date; saveSettings(); }; let r;
+  // A report that fails is tried again a minute later, three times at most
+  try { r = await makeReport(date); } catch (e) { failed[date] = (failed[date] || 0) + 1; if (failed[date] > 2) mark(); throw e; }
+  mark();
   const n = new Notification({ title: 'Your daily report is ready', body: r.ai ? r.ai.headline : `${report.hm(r.totals.minutes)} on your projects. Click to see what to improve.` });
   n.on('click', () => openDesk('report:' + date)); n.show();
   if (desk && !desk.isDestroyed()) desk.webContents.send('reports');
@@ -425,6 +480,13 @@ async function finish(date) {
 
 /* ---------- calls from the windows ---------- */
 const boardId = id => { if (!/^[a-z0-9-]{1,40}$/.test(id)) throw new Error('Unknown board'); return F(path.join('boards', id + '.json')); };
+// Boards are written one after another, beside everything else, so saving large pictures never freezes Perch
+let boardJob = Promise.resolve(), boardJobs = 0; const converted = new Set();
+function writeBoard(f, text) {
+  boardJobs++;
+  const job = boardJob.then(async () => { await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f + '.tmp', text); await fs.promises.rename(f + '.tmp', f); });
+  boardJob = job.catch(() => { }).then(() => { boardJobs--; }); return job;
+}
 const okDate = d => { if (!/^\d{4}-\d\d-\d\d$/.test(d)) throw new Error('Unknown date'); return d; };
 const KEYS = { claude: 'key.bin', openai: 'key-openai.bin', gemini: 'key-gemini.bin' };
 const aiNow = () => ({ provider: settings.provider, key: getKey(KEYS[settings.provider]), model: ai.modelFor(settings.provider, settings.models[settings.provider]) });
@@ -434,16 +496,19 @@ const needKey = () => { const who = aiNow(); if (!who.key) throw new Error('Add 
 const calls = {
   dragStart() { const c = screen.getCursorScreenPoint(), b = bubble.getBounds(); drag = { dy: c.y - b.y }; hideAll(); },
   dragMove() { if (!drag) return; const c = screen.getCursorScreenPoint(); place({ x: c.x, y: c.y - drag.dy }); },
+  engineList() { return files.status(); },
+  engineGet(id) { return files.get(id, f => { if (desk && !desk.isDestroyed()) desk.webContents.send('engine', { id, f }); }).then(() => files.status()); },
+  engineCancel(id) { files.cancel(id); },
   dragEnd() { drag = null; const { x, y } = bubble.getBounds(); settings.bubble = { x, y }; saveSettings(); },
-  hoverBar() { if (!drag && !bar.isVisible() && !menu.isVisible() && !snips.length && talk === 'idle') { toggleBar(); hoverAt = Date.now(); } },
-  pillClick() { if (talk === 'listening') return voiceKey(); toggleBar(); }, toggleBar, openMenu, hideBar() { bar.hide(); }, hideMenu() { menu.hide(); }, openBoard, openDesk,
+  hoverBar() { if (!drag && !bar.isVisible() && !menu.isVisible() && !snips.length && talk === 'idle') { toggleBar(); byHover = bar.isVisible(); } },
+  pillClick() { if (talk === 'listening') return voiceKey(); toggleBar(); }, toggleBar, openMenu, hideBar, hideMenu() { menu.hide(); }, openBoard, openDesk,
   copyMode() { hideAll(); clip.isVisible() ? clip.hide() : showClip(); },
   talkMode() { hideAll(); if (talk === 'idle') setTimeout(() => { if (talk === 'idle') voiceKey(); }, 80); else if (talk === 'listening') voiceKey(); },
   startSnip, endSnip,
   snipReady(e) { const s = snipOf(e); s.w.show(); s.w.setBounds(s.d.bounds); if (s.d.id === screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id) s.w.focus(); },
   snipBusy(e) { const me = snipOf(e); for (const s of snips) if (s !== me && !s.w.isDestroyed()) s.w.webContents.send('clear'); },
-  async snipCopy(png, e) { const f = keepSnip(e, png); await toClipboard(f); addItem(f); endSoon(450); },
-  snipSave(png, e) { const f = keepSnip(e, png), to = path.join(outFolder('images'), path.basename(f)); fs.copyFileSync(f, to); addItem(f); endSoon(500); return to; },
+  async snipCopy(png, e) { const f = keepSnip(e, png); await toClipboard(f); await addItem(f); endSoon(450); },
+  async snipSave(png, e) { const f = keepSnip(e, png), to = path.join(outFolder('images'), path.basename(f)); fs.copyFileSync(f, to); await addItem(f); endSoon(500); return to; },
   // The words in the chosen part: ready to paste at once, and kept as a card
   async snipText(png, e) {
     snipOf(e); const f = F(`read-${Date.now()}.png`); let t;
@@ -451,7 +516,15 @@ const calls = {
     if (!t) throw new Error('No words found in this part.');
     await clipboard.writeText(t); addText(t.split('\n')[0].slice(0, 60), t); setTimeout(() => { endSnip(); showClip(); }, 350); return t.length;
   },
-  keyPoints() { return keyPoints(false); }, linkPoints() { return keyPoints(true); }, stopWork,
+  openBrief() { openBrief(); }, clipBrief(ids) { openBrief(chosen(ids).map(i => i.id)); },
+  briefTake() { const l = briefNew; briefNew = []; return l.filter(f => fs.existsSync(f)).map(f => ({ id: path.basename(f), data: fs.readFileSync(f) })); },
+  async snipBrief(png, e) { const f = keepSnip(e, png); await addItem(f); reopen = false; endSnip(); openBrief([path.basename(f)]); },
+  // The Brief window steps aside for the screenshot and comes back after it
+  async briefSnip() { briefWin.hide(); await new Promise(r => setTimeout(r, 250)); briefBack = true; try { await startSnip(); } catch (e) { briefBack = false; openBrief(); throw e; } },
+  briefForget() { briefLast = {}; },
+  async briefPng(url) { const f = newPicture('sketch'); fs.writeFileSync(f, Buffer.from(url.split(',')[1], 'base64')); await addItem(f); openBrief([path.basename(f)]); },
+  // The finished pictures and the text also go to the Clipboard panel. Copying again replaces them, so versions do not pile up.
+  briefCopy(pngs, text, which) { const p = briefQ.then(() => copyBrief(pngs, text, which)); briefQ = p.catch(() => { }); return p; }, // one after another, so quick clicks do not mix
   showClip, clip: clipState, hideClip() { clip.hide(); },
   async clipCopy(ids) {
     const l = chosen(ids); if (l.length && l.every(i => i.kind)) { await clipboard.writeText(l.map(i => i.text).join('\n\n')); return l.length; }
@@ -462,14 +535,14 @@ const calls = {
   recent() { return items.filter(i => !i.kind).slice(-4).reverse().map(({ id, src }) => ({ id, src })); },
   openImages() { shell.openPath(outFolder('images')); }, openReports() { shell.openPath(outFolder('reports')); },
 
-  boards() { try { return fs.readdirSync(F('boards')).filter(f => f.endsWith('.json')).map(f => { const b = readJson(F(path.join('boards', f)), {}); return { id: f.slice(0, -5), name: b.name, at: b.at || 0 }; }).sort((a, b) => b.at - a.at); } catch { return []; } },
-  loadBoard(id) { return readJson(boardId(id), null); },
+  async boards() { await boardJob; try { return fs.readdirSync(F('boards')).filter(f => f.endsWith('.json')).map(f => { const b = readJson(F(path.join('boards', f)), {}); return { id: f.slice(0, -5), name: b.name, at: b.at || 0 }; }).sort((a, b) => b.at - a.at); } catch { return []; } },
+  async loadBoard(id) { await boardJob; return readJson(boardId(id), null); },
   saveBoard(id, b) {
-    const f = boardId(id), old = readJson(f, null);
+    const f = boardId(id), old = converted.has(id) ? null : readJson(f, null);
     if (old && old.items && !old.scene) { fs.mkdirSync(F('boards-old'), { recursive: true }); fs.copyFileSync(f, F(path.join('boards-old', id + '.json'))); } // the board as it was before Excalidraw
-    writeJson(f, { name: String(b.name || 'Board'), at: Date.now(), scene: b.scene });
+    converted.add(id); return writeBoard(f, JSON.stringify({ name: String(b.name || 'Board'), at: Date.now(), scene: b.scene }));
   },
-  async deleteBoard(id) { await shell.trashItem(boardId(id)); },
+  async deleteBoard(id) { await boardJob; converted.delete(id); await shell.trashItem(boardId(id)); },
   async copyPng(url) { await pngToClipboard(Buffer.from(url.split(',')[1], 'base64')); },
   async saveFile(name, data) {
     const ext = name.split('.').pop(), r = await dialog.showSaveDialog(board, { defaultPath: path.join(outFolder('boards'), name.replace(/[<>:"/\\|?*]/g, '-')), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
@@ -479,6 +552,7 @@ const calls = {
   async drawDiagram(prompt) { return (await ai.drawDiagram(needKey(), prompt)).data; },
 
   voiceTidy() { if (talk === 'listening') { tidyTalk = true; if (settings.brain !== 'key') brain.start().catch(() => { }); voiceKey(); } }, voiceStop() { if (talk === 'listening') voiceKey(); }, voiceCancel: cancelTalk, voiceHide() { if (talk === 'idle') { lastAudio = null; mic.hide(); } },
+  voicePart(wav, last) { if (talk !== 'idle') livePart(wav, last); },
   async voiceAudio(buf, mime, wav, peak) { if (talk !== 'writing') return; lastAudio = { audio: Buffer.from(buf), mime, wav: Buffer.from(wav), quiet: peak < .05, tidy: tidyTalk }; await writeWords(); },
   voiceFailed(t) { lastAudio = null; talkFailed(String(t).slice(0, 140)); }, voiceRetry() { if (lastAudio) return writeWords(); },
   lastWords: () => lastWords, async copyWords() { if (lastWords) await clipboard.writeText(lastWords); },
@@ -542,13 +616,13 @@ ipcMain.handle('perch', async (e, name, ...args) => {
 // Hands real files to Windows, so they can be dropped in a folder, Google Drive, ChatGPT and so on
 ipcMain.on('perch-drag', (e, ids) => {
   const l = (Array.isArray(ids) && ids.length ? chosen(ids) : []).filter(i => !i.kind); if (!l.length) return; // text cards drag as text
-  e.sender.startDrag({ file: l[0].f, files: l.map(i => i.f), icon: nativeImage.createFromDataURL(l[0].src).resize({ height: 72 }) });
+  e.sender.startDrag({ file: l[0].f, files: l.map(i => i.f), icon: (l[0].src ? nativeImage.createFromDataURL(l[0].src) : nativeImage.createFromPath(path.join(__dirname, 'ui', 'icon.png'))).resize({ height: 72 }) });
 });
 
 app.on('second-instance', () => { if (bubble) { bubble.showInactive(); toggleBar(); } });
 app.on('window-all-closed', () => { });
 app.on('before-quit', () => { quitting = true; dropCleared(); flushTrack(); });
-app.on('will-quit', () => { local.drop(); brain.stop(); globalShortcut.unregisterAll(); helper.stop(); });
+app.on('will-quit', e => { if (boardJobs) { e.preventDefault(); return void boardJob.then(() => app.quit()); } local.drop(); brain.stop(); globalShortcut.unregisterAll(); helper.stop(); });
 app.whenReady().then(() => {
   settings = { ...DEFAULTS, ...readJson(F('settings.json'), {}) };
   if (!settings.parakeet) { settings.parakeet = true; settings.voiceEngine = 'parakeet'; saveSettings(); } // once: move to the better engine
@@ -556,19 +630,22 @@ app.whenReady().then(() => {
   electronSession.defaultSession.setPermissionRequestHandler((wc, what, ok) => ok(what === 'media' && !!mic && wc === mic.webContents));
   makeBubble(); makeMic(); makeClip();
   helper.onEvent = (e, r) => { if (e === 'caps') capsKey(!!r.x); else if (e === 'click') clickedAt(r.x, r.y); else onMouse(e, r.x, r.y); };
-  helper.onStart = () => setImmediate(() => { armCaps(); if (overlays.length) grab(true); }); // also after a helper restart
+  helper.onStart = () => setImmediate(() => { armCaps(); if (overlays.length) grab(true); if (clip.isVisible() || bar.isVisible()) watch(true); }); // also after a helper restart
   helper.call('fg').catch(() => { });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'ui', 'icon.png')).resize({ width: 16, height: 16 }));
   tray.setToolTip('Perch');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Screenshot', click: () => startSnip() }, { label: 'Clipboard (copy images)', click: showClip }, { label: 'Whiteboard', click: openBoard }, { label: 'Daily report', click: () => openDesk('report') }, { label: 'Settings', click: () => openDesk('settings') },
+    { label: 'Screenshot', click: () => startSnip().catch(e => console.error('screenshot', e.message)) }, { label: 'Clipboard (copy images)', click: showClip }, { label: 'Whiteboard', click: openBoard }, { label: 'Brief', click: () => openBrief() }, { label: 'Daily report', click: () => openDesk('report') }, { label: 'Settings', click: () => openDesk('settings') },
     { type: 'separator' }, { label: 'Bring the button back', click: () => { settings.bubble = null; saveSettings(); place(homeSpot()); bubble.showInactive(); } },
     { label: 'Quit Perch', click: () => app.quit() }]));
   tray.on('click', toggleBar);
   globalShortcut.register('Control+Alt+C', () => calls.copyMode());
   globalShortcut.register('Control+Alt+W', openBoard);
   globalShortcut.register('Control+Alt+S', () => startSnip().catch(e => console.error('screenshot', e.message)));
-  for (const e of ['display-removed', 'display-added', 'display-metrics-changed']) screen.on(e, () => { endSnip(); if (!drag) place(bubble.getBounds()); });
+  for (const e of ['display-removed', 'display-added', 'display-metrics-changed']) screen.on(e, () => {
+    endSnip(); drag = null; bar.hide(); place(settings.bubble || homeSpot()); // Windows can push the pi onto another screen when screens change, so go back to the saved spot
+    clearTimeout(screensT); screensT = setTimeout(() => { place(settings.bubble || homeSpot()); if (overlays.length) { endCopy(); startCopy(); } }, 600); // copying follows the new screens
+  });
   setInterval(sample, 10e3); setInterval(tick, 60e3); setTimeout(tick, 4000);
-  if (TEST) require(path.resolve(TEST))({ calls, settings, showClip, clickedAt, helper, onMouse, startSnip, wins: () => ({ bar, snips, clip, mic, bubble, menu, board, desk, overlays }) });
+  if (TEST) require(path.resolve(TEST))({ calls, settings, showClip, clickedAt, helper, onMouse, startSnip, wins: () => ({ bar, snips, clip, mic, bubble, menu, board, desk, overlays, brief: briefWin }) });
 });

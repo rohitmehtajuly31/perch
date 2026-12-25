@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s), T = $('#t'); let timer, m = { copy: false, talk: 'idle' };
-const names = { voice: () => m.talk === 'listening' ? 'Finish speaking' : 'Voice typing', copy: () => m.copy ? 'Stop copying' : 'Copy images', snip: () => 'Screenshot', points: () => 'Key points', board: () => 'Whiteboard', more: () => 'More' };
-const does = { voice: 'talkMode', copy: 'copyMode', snip: 'startSnip', points: 'keyPoints', board: 'openBoard', more: 'openMenu' };
+const names = { voice: () => m.talk === 'listening' ? 'Finish speaking' : 'Voice typing', copy: () => m.copy ? 'Stop copying' : 'Copy images', snip: () => 'Screenshot', brief: () => 'Brief with pins', board: () => 'Whiteboard', more: () => 'More' };
+const does = { voice: 'talkMode', copy: 'copyMode', snip: 'startSnip', brief: 'openBrief', board: 'openBoard', more: 'openMenu' };
 const later = ms => { clearTimeout(timer); timer = setTimeout(() => perch.call('hideBar'), ms); };
 const show = v => { m = v; $('#voice').classList.toggle('on', m.talk !== 'idle'); $('#copy').classList.toggle('on', m.copy); };
 for (const id in does) {

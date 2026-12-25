@@ -4,7 +4,7 @@ const hm = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`, 
 const nice = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 let tab = '', S, date = null, making = false;
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.t));
-async function go(t) { const [a, d] = (t || 'report').split(':'); tab = a; if (d) date = d; document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.t === a)); S = await perch.call('settings'); await ({ report, projects, settings }[a] || report)(); }
+async function go(t) { const [a, d] = (t || 'report').split(':'); if (a !== tab) M.scrollTop = 0; tab = a; if (d) date = d; document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.t === a)); S = await perch.call('settings'); await ({ report, projects, settings }[a] || report)(); }
 perch.on('tab', go); perch.on('reports', () => tab === 'report' && go('report'));
 const show = (...k) => M.replaceChildren(h('section', {}, ...k));
 
@@ -62,6 +62,23 @@ function edit(src) {
   draw(); D.showModal();
 }
 
+// The big free files are downloaded here, on request
+const bars = {};
+perch.on('engine', ({ id, f }) => { const b = bars[id]; if (b && b.isConnected) { b.value = f; b.hidden = false; } });
+function engineBox() {
+  const box = h('div', {}, h('p', { className: 'soft' }, 'Loading...'));
+  const draw = list => box.replaceChildren(h('p', { className: 'soft', style: 'margin-top:0' }, 'Perch comes with a small voice that works at once. These bigger files make it better. Each is downloaded once from its original source, checked, and kept on this PC. If it stops, press Download again and it carries on.'),
+    ...list.map(x => {
+      const bar = bars[x.id] = h('progress', { max: 1, value: 0, hidden: true, style: 'width:100%;margin-top:6px' }), msg = h('p', { className: 'err', hidden: true });
+      const btn = h('button', { className: x.have ? '' : 'main', disabled: x.have, onclick: async () => {
+        btn.disabled = true; btn.textContent = 'Downloading...'; bar.hidden = false; msg.hidden = true;
+        try { draw(await perch.call('engineGet', x.id)); } catch (e) { btn.disabled = false; btn.textContent = 'Try again'; bar.hidden = true; msg.textContent = e.message; msg.hidden = false; }
+      } }, x.have ? 'Ready' : x.busy ? 'Downloading...' : 'Download');
+      return h('div', { style: 'margin:10px 0' }, h('div', { className: 'row' }, h('span', { style: 'flex:1' }, x.name + ' (' + (x.mb >= 1000 ? (x.mb / 1000).toFixed(1) + ' GB' : x.mb + ' MB') + ')'), btn), bar, msg);
+    }));
+  perch.call('engineList').then(draw);
+  return box;
+}
 function settings() {
   const f = (t, ...k) => h('div', { className: 'f' }, h('div', {}, t), h('div', {}, ...k)), msg = h('p'), say = (t, c) => { msg.textContent = t; msg.className = c || ''; };
   const set = async p => { S = await perch.call('setSettings', p); }, vmsg = h('p', { className: 'err' }), vkey = h('input', { type: 'password', autocomplete: 'off', style: 'flex:1', placeholder: S.hasVoiceKey ? `${S.hasOwnVoiceKey ? '' : 'Using your saved '}${S.voiceProvider === 'openai' ? 'OpenAI' : 'Gemini'} key${S.hasOwnVoiceKey ? ' is saved' : ''}` : 'Paste a Gemini or OpenAI key' }), P = S.providers.find(p => p.id === S.provider), key = h('input', { type: 'password', 'aria-label': 'API key', placeholder: S.hasKey ? `${P.name} key is saved` : `Paste your ${P.name} key (${P.hint})`, style: 'flex:1', autocomplete: 'off' });
@@ -72,11 +89,12 @@ function settings() {
       h('p', { className: 'soft' }, `Used for the written review and for AI diagrams. Keys are stored encrypted for your Windows account. With a key saved, each daily report sends your project MD files and the day's numbers to ${P.name}, and your account there may be charged. Window titles are never sent.`),
       P.id === 'gemini' && h('p', { className: 'soft' }, "On Gemini's free tier, Google may use what you send, including your MD files, to improve its products.")),
     f('AI model', h('select', { 'aria-label': 'AI model', onchange: e => set({ model: e.target.value }) }, Object.entries(P.models).map(([m, n]) => h('option', { value: m, selected: m === P.model }, n)))),
-    f('Key points and tidy speech', h('select', { 'aria-label': 'AI for key points and tidy speech', onchange: e => set({ brain: e.target.value }) }, [['free', 'Free AI on this PC (private, slower)'], ['key', 'My AI key above (faster, better)']].map(([v, t]) => h('option', { value: v, selected: v === (S.brain || 'free') }, t))), h('p', { className: 'soft' }, 'The free AI needs no key or internet. With your own key, the page text or your words are sent to that service.')),
+    f('Tidy speech', h('select', { 'aria-label': 'AI for tidy speech', onchange: e => set({ brain: e.target.value }) }, [['free', 'Free AI on this PC (private, slower)'], ['key', 'My AI key above (faster, better)']].map(([v, t]) => h('option', { value: v, selected: v === (S.brain || 'free') }, t))), h('p', { className: 'soft' }, 'The free AI needs no key or internet. With your own key, your words are sent to that service.')),
     f('Voice engine', h('select', { 'aria-label': 'Voice engine', onchange: async e => { await set({ voiceEngine: e.target.value }); settings(); } }, [['parakeet', 'Parakeet: free, best for English'], ['local', 'Whisper Base: free, many languages'], ['local-accurate', 'Whisper Small: free, many languages, slower'], ...(S.hasVoiceKey ? [['online', `${S.voiceProvider === 'openai' ? 'OpenAI' : 'Gemini'}, with your key`]] : [])].map(([v, t]) => h('option', { value: v, selected: S.voiceLocal ? v === S.voiceEngine : v === 'online' }, t))),
       S.voiceNote && h('p', { className: 'err' }, `Your online service failed last time: ${S.voiceNote} The free engine wrote the words instead.`),
       S.voiceLocal && h('p', { className: 'soft' }, 'Works without a key or internet. Your voice never leaves this PC.' + (S.voiceEngine === 'parakeet' ? ' Parakeet understands English and other European languages. For Hindi and other Indian languages, choose Whisper.' : '')),
       S.voiceEngine.startsWith('local') && h('label', { style: 'display:block;margin:10px 0 4px' }, 'Language'), S.voiceEngine.startsWith('local') && h('select', { 'aria-label': 'Voice language', onchange: e => set({ voiceLang: e.target.value }) }, [['en', 'English'], ['auto', 'Detect automatically (slower)']].map(([v, t]) => h('option', { value: v, selected: v === S.voiceLang }, t)))),
+    f('Free voice and AI files', engineBox()),
     f('Online voice key', h('div', { className: 'row' }, vkey, h('button', { className: 'main', onclick: async () => { if (!vkey.value.trim()) return; try { S = await perch.call('setVoiceKey', vkey.value); settings(); } catch (e) { vmsg.textContent = e.message; } } }, 'Save key'), S.hasOwnVoiceKey && h('button', { className: 'quiet', onclick: async () => { S = await perch.call('setVoiceKey', ''); settings(); } }, 'Remove')), vmsg,
       h('p', { className: 'soft' }, 'Optional. Free voice typing needs no key. An OpenAI key needs paid API credit, which ChatGPT Plus does not include. A Gemini key has a free tier, where Google may use your recordings to improve its products. If the online service fails, Perch uses the free engine instead.')),
     f('Voice typing', h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: S.voice, onchange: e => set({ voice: e.target.checked }) }), 'Use Caps Lock to speak'), h('p', { className: 'soft' }, 'Click where you want the text, hold Caps Lock while you speak, then let go. For long talks, tap it once to start and once to finish. Esc cancels. Shift + Caps Lock still switches capitals.'),

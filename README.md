@@ -14,7 +14,7 @@ Free, and it works without an account or a key.
 | **Screenshot** | Drag over an area, then add boxes, circles, arrows or text. It can also copy the text inside the picture. |
 | **Whiteboard** | A plain white drawing board, made with [Excalidraw](https://github.com/excalidraw/excalidraw). |
 | **Voice typing** | Click where the text should go, hold **Caps Lock** and speak. **Tidy speech** can clean up the wording afterwards. |
-| **Key points** | Turns the page in front of you, or a link you copied, into short points. |
+| **Brief** | Mark spots, areas and distances on your pictures with numbers and notes, then paste one picture, or all of them, into an AI chat with the request written underneath. |
 | **Daily report** | Reads the `.md` notes in your project folders and shows your time, Claude Code tokens, empty files and next steps. |
 
 ### Shortcuts
@@ -55,17 +55,15 @@ A white **π** appears at the edge of your screen. Hover over it to see the butt
 ## Your privacy
 
 - Pictures, drawings, notes and settings stay on your PC. Perch has no server and collects nothing.
-- Voice typing, key points and tidy speech use free AI that runs on your PC.
+- Voice typing and tidy speech use free AI that runs on your PC.
 - You can add your own Claude, GPT or Gemini key in Settings. Only then is your content sent to that company, for the features you set to use it. For written reports, that includes text from your project notes, after Perch hides anything that looks like a password or key.
 - Keys are saved with Windows encryption.
 - For the daily report, Perch notes which window is in front and reads Claude Code's logs on your PC. Window titles are kept for 60 days. You can turn window tracking off in Settings.
-- Key points of a copied link opens that page, so the website sees a normal visit.
 
 ## Good to know
 
-- The free AI is small. Key points take about 30 seconds to a minute on an older laptop, and it can make mistakes.
+- The free AI is small. Tidying speech takes some seconds on an older laptop, and it can make mistakes.
 - Voice typing works best in English. For Hindi and other languages, choose Whisper in Settings.
-- Some sites, such as Reddit, may block link reading. Open the page in your browser and use Key points there.
 
 ## For developers
 
@@ -78,7 +76,7 @@ npm run dist       # build an installer into dist/
 
 - `src/`: the Electron app
 - `helper/`: a small C# program for finding pictures, clicks, typing and reading text. It is built with the compiler included in Windows.
-- `board/`: the whiteboard and page reader
+- `board/`: the whiteboard
 - `tools/setup.mjs`: downloads the voice and AI files
 
 ## Licence

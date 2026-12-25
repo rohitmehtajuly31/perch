@@ -5,7 +5,6 @@ dist/
 # made on your PC by "npm run setup"
 helper/perch-helper.exe
 src/ui/draw/
-src/readpage.js
 engine/*
 !engine/LICENSE.txt
 !engine/NOTICE.txt

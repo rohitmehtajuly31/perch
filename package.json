@@ -25,7 +25,14 @@
       },
       {
         "from": "engine",
-        "to": "engine"
+        "to": "engine",
+        "filter": [
+          "**/*",
+          "!parakeet.bin",
+          "!accurate.bin",
+          "!brain/model.gguf",
+          "!**/*.part"
+        ]
       }
     ],
     "win": {
@@ -47,7 +54,6 @@
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
-    "@mozilla/readability": "^0.6.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",

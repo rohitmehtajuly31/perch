@@ -4,7 +4,7 @@ const COLORS = [['#e5372b', 'Red'], ['#f5a81c', 'Orange'], ['#ffe14a', 'Yellow']
 let color = COLORS[0][0], lightColor = COLORS[2][0];
 const TOOLS = [['pen', 'Pen', '<path d="M4 20l4-1L19 8l-3-3L5 16z"/>'], ['light', 'Highlighter', '<path d="M9 14l7-10 4 3-7 10-5 1zM4 21h10"/>'], ['box', 'Box', '<rect x="4" y="5" width="16" height="14" rx="3"/>'], ['circle', 'Circle', '<ellipse cx="12" cy="12" rx="9" ry="8"/>'], ['arrow', 'Arrow', '<path d="M5 19L19 5M10 5h9v9"/>'], ['text', 'Text', '<path d="M5 7V4h14v3M12 4v16M9 20h6"/>'], ['erase', 'Eraser', '<path d="M8 20h12M4 15L14 5l6 6-9 9H8z"/>']];
 const svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
-B.innerHTML = `<span id="size"></span><u></u>${TOOLS.map(([k, t, p]) => `<button class="t" data-tool="${k}" title="${t}" aria-label="${t}">${svg(p)}</button>`).join('')}<u></u>${COLORS.map(([c, t]) => `<button class="c" data-color="${c}" title="${t}" aria-label="${t}"><i style="background:${c}"></i></button>`).join('')}<button class="t" id="wide" title="Thickness" aria-label="Thickness">${svg('<path d="M4 12h16"/>')}</button><button class="t" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2" transform="translate(0 -3)"/>')}</button><u></u><button id="text" title="Copy the words in this part (T)">Text</button><button id="copy">Copy</button><button id="save">Save</button><button class="t" id="x" title="Cancel" aria-label="Cancel">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button>`;
+B.innerHTML = `<span id="size"></span><u></u>${TOOLS.map(([k, t, p]) => `<button class="t" data-tool="${k}" title="${t}" aria-label="${t}">${svg(p)}</button>`).join('')}<u></u>${COLORS.map(([c, t]) => `<button class="c" data-color="${c}" title="${t}" aria-label="${t}"><i style="background:${c}"></i></button>`).join('')}<button class="t" id="wide" title="Thickness" aria-label="Thickness">${svg('<path d="M4 12h16"/>')}</button><button class="t" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2" transform="translate(0 -3)"/>')}</button><u></u><button id="text" title="Copy the words in this part (T)">Text</button><button id="brief" title="Add numbered pins and notes (B)">Brief</button><button id="copy">Copy</button><button id="save">Save</button><button class="t" id="x" title="Cancel" aria-label="Cancel">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button>`;
 perch.on('shot', async bmp => { im.src = URL.createObjectURL(new Blob([bmp], { type: 'image/bmp' })); await im.decode(); fitInk(); perch.call('snipReady'); });
 function fitInk() { ink.width = innerWidth * devicePixelRatio; ink.height = innerHeight * devicePixelRatio; paintAll(); }
 addEventListener('resize', fitInk);
@@ -82,7 +82,7 @@ B.onclick = e => {
   if (b.dataset.tool) { closeText(); tool = tool === b.dataset.tool ? null : b.dataset.tool; }
   else if (b.dataset.color) { if (tool === 'light') lightColor = b.dataset.color; else color = b.dataset.color; if (!tool) tool = 'pen'; }
   else if (b.id === 'wide') width = SIZES[(SIZES.indexOf(width) + 1) % SIZES.length];
-  else if (b.id === 'undo') undo(); else if (b.id === 'text') text(); else if (b.id === 'copy') copy(); else if (b.id === 'save') save(); else if (b.id === 'x') perch.call('endSnip');
+  else if (b.id === 'undo') undo(); else if (b.id === 'text') text(); else if (b.id === 'brief') brief(); else if (b.id === 'copy') copy(); else if (b.id === 'save') save(); else if (b.id === 'x') perch.call('endSnip');
   if (editAt) look(); show();
 };
 B.onpointerdown = e => { if (editAt && e.target.closest('[data-color],#wide')) e.preventDefault(); }; // keep typing while the look changes
@@ -101,12 +101,13 @@ async function finish(what, done) { // Perch closes this window itself a moment 
   catch (e) { busy = false; $('#size').textContent = e.message; }
 }
 const text = () => { $('#size').textContent = 'Reading\u2026'; return finish('snipText', 'Text copied. Paste with Ctrl+V.'); };
+const brief = () => finish('snipBrief', 'Opening the brief');
 const copy = () => finish('snipCopy', 'Copied. Paste with Ctrl+V.'), save = () => finish('snipSave', 'Saved in Perch\\images');
 const esc = () => { if (editAt) closeText(false); else if (tool) { tool = null; show(); } else perch.call('endSnip'); };
 perch.on('esc', esc);
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); if (k === 'escape') return esc();
   if (editAt) { if (k === 'enter' && !e.shiftKey) { e.preventDefault(); closeText(); } return; }
-  if (k === 'enter' || (e.ctrlKey && k === 'c')) { e.preventDefault(); copy(); } else if (k === 't' && !e.ctrlKey && !e.altKey) text(); else if (e.ctrlKey && k === 's') { e.preventDefault(); save(); } else if (e.ctrlKey && k === 'z') { e.preventDefault(); undo(); }
+  if (k === 'enter' || (e.ctrlKey && k === 'c')) { e.preventDefault(); copy(); } else if (k === 't' && !e.ctrlKey && !e.altKey) text(); else if (k === 'b' && !e.ctrlKey && !e.altKey) brief(); else if (e.ctrlKey && k === 's') { e.preventDefault(); save(); } else if (e.ctrlKey && k === 'z') { e.preventDefault(); undo(); }
 });
 show();

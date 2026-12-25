@@ -1,6 +1,6 @@
 'use strict';
 // A small free AI on this PC: Qwen3.5 2B (Apache 2.0) run by llama.cpp (MIT). It answers only Perch, only on this computer.
-const { spawn } = require('child_process'), path = require('path'), net = require('net'), crypto = require('crypto'), os = require('os');
+const { spawn } = require('child_process'), path = require('path'), net = require('net'), crypto = require('crypto'), os = require('os'), fs = require('fs'), files = require('./files');
 let dir = path.join(__dirname, '..', 'engine', 'brain'), srv = null, idleT = null;
 const setDir = d => { dir = d; };
 const freePort = () => new Promise((ok, no) => { const s = net.createServer(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
@@ -10,9 +10,11 @@ function start() {
   if (srv) return srv.ready;
   const key = crypto.randomBytes(24).toString('hex'), me = srv = { key, p: { kill() { } } };
   me.ready = (async () => {
+    if (!files.have('brain/model.gguf')) throw new Error('The free AI is not downloaded yet. Open Settings and press Download next to the free AI, or choose your own AI key.');
     const port = await freePort(), n = Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2)));
     if (srv !== me) throw new Error('Stopped.');
-    const p = me.p = spawn(path.join(dir, 'llama-server.exe'), ['-m', path.join(dir, 'model.gguf'), '--host', '127.0.0.1', '--port', String(port), '-c', '8192', '-np', '1', '-t', String(n), '-tb', String(os.cpus().length), '--reasoning-budget', '0', '--no-webui', '--jinja'], { windowsHide: true, cwd: dir, env: { ...process.env, LLAMA_API_KEY: key } });
+    const p = me.p = spawn(path.join(dir, 'llama-server.exe'), ['-m', files.find('brain/model.gguf'), '--host', '127.0.0.1', '--port', String(port), '-c', '8192', '-np', '1', '-t', String(n), '-tb', String(os.cpus().length), '--reasoning-budget', '0', '--no-webui', '--jinja'], { windowsHide: true, cwd: dir, env: { ...process.env, LLAMA_API_KEY: key } });
+    try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { } // your own apps go first
     let err = '', gone = false; p.stderr.on('data', d => { err = (err + d).slice(-800); }); p.stdout.resume();
     p.on('error', () => { gone = true; }); p.on('exit', (c, sig) => { gone = true; if (srv === me) console.error('brain stopped', c, sig, err.slice(-500)); if (srv === me) srv = null; });
     me.url = `http://127.0.0.1:${port}`;

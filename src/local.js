@@ -1,13 +1,13 @@
 'use strict';
 // Free speech to text on this PC, with NVIDIA Parakeet or OpenAI Whisper, run by whisper.cpp (github.com/ggml-org/whisper.cpp, MIT). Nothing leaves the computer.
-const { spawn } = require('child_process'), path = require('path'), os = require('os');
+const { spawn } = require('child_process'), path = require('path'), os = require('os'), files = require('./files');
 let dir = path.join(__dirname, '..', 'engine');
 const setDir = d => { dir = d; };
 const MODELS = { parakeet: 'parakeet.bin', local: 'fast.bin', 'local-accurate': 'accurate.bin' };
 const seconds = wav => Math.max(0, wav.length - 44) / 32000; // 16 kHz, 16 bit, mono
 
 function args({ engine, language, words, secs }) {
-  const a = ['-m', path.join(dir, MODELS[engine] || MODELS.local), '-f', '-', '-l', language === 'auto' ? 'auto' : 'en', '-t', threads(), '-bs', '1', '-bo', '1', '-nt', '-np', '-sns', '--vad', '-vm', path.join(dir, 'speech.bin'), '-vp', '200', '-otxt', '-of', '-'];
+  const a = ['-m', files.find(MODELS[engine] || MODELS.local), '-f', '-', '-l', language === 'auto' ? 'auto' : 'en', '-t', threads(), '-bs', '1', '-bo', '1', '-nt', '-np', '-sns', '--vad', '-vm', path.join(dir, 'speech.bin'), '-vp', '200', '-otxt', '-of', '-'];
   // Whisper always listens to 30 seconds. For short speech, skip the empty part: about five times faster.
   if (secs < 26) a.push('-ac', String(Math.min(1500, Math.max(512, Math.ceil((secs * 50 + 128) / 64) * 64))));
   const names = [...new Set(words.map(w => w.trim()).filter(Boolean))].join(', ').slice(0, 500);
@@ -35,8 +35,8 @@ const threads = () => String(Math.max(2, Math.min(8, os.cpus().length)));
 const start = (exe, a) => { const p = spawn(path.join(dir, exe), a, { windowsHide: true, cwd: dir }); p.on('error', () => { p.missing = true; }); p.stdin.on('error', () => { }); return p; };
 // Parakeet is loaded while the person is still speaking, so the words come sooner
 let ready = null;
-const load = () => start('parakeet-cli.exe', ['-m', path.join(dir, MODELS.parakeet), '-t', threads(), '-np', '-f', '-']);
-function prepare(engine) { drop(); if (engine === 'parakeet') ready = load(); }
+const load = () => start('parakeet-cli.exe', ['-m', files.find(MODELS.parakeet), '-t', threads(), '-np', '-f', '-']);
+function prepare(engine) { drop(); if (engine === 'parakeet' && files.have(MODELS.parakeet)) ready = load(); }
 function drop() { if (ready) { ready.kill(); ready = null; } }
 
 function run(p, wav, secs) {
@@ -51,11 +51,13 @@ function run(p, wav, secs) {
     p.stdin.end(wav);
   });
 }
-async function transcribe({ engine, language, words = [], wav }) {
+async function transcribe({ engine, language, words = [], wav, keep = false }) { // keep: more speech is coming, so the next Parakeet is loaded while the person talks
   const secs = seconds(wav);
+  if (engine !== 'local' && Object.hasOwn(MODELS, engine) && !files.have(MODELS[engine])) engine = 'local'; // the bigger voice is not downloaded yet: the small one that comes with Perch writes the words
   if (engine !== 'parakeet') { drop(); return run(start('whisper-cli.exe', args({ engine, language, words, secs })), wav, secs); }
-  const p = ready && ready.exitCode === null && !ready.missing ? ready : load(); ready = null;
-  try { return fixNames(await run(p, wav, secs), words); }
+  const p = ready && ready.exitCode === null && !ready.missing ? ready : load(); ready = keep ? load() : null; // the next one loads while this part is being written
+  let t; try { t = fixNames(await run(p, wav, secs), words); }
   catch (e) { console.error('parakeet:', e.message); return transcribe({ engine: 'local', language, words, wav }); } // Whisper is the spare
+  return t;
 }
 module.exports = { transcribe, prepare, drop, args, clean, fixNames, setDir, MODELS };
